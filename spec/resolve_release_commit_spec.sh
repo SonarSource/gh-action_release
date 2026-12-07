@@ -13,7 +13,7 @@ Describe 'resolve-release-commit.sh'
     export REPOSITORY="SonarSource/sonarcloud-webapp"
     export FALLBACK_BRANCH="master"
     export ARTIFACTORY_ACCESS_TOKEN="token"
-    unset COMMIT_SHA VERSION CURL_FORBIDDEN MOCK_HTTP_CODE FIXTURE GH_TOKEN || true
+    unset COMMIT_SHA VERSION CURL_FORBIDDEN MOCK_HTTP_CODE FIXTURE GH_TOKEN DISPATCHED_SHA GH_FIXTURE GH_EXIT GH_FORBIDDEN || true
     cat > "$mock_bin/curl" <<'EOF'
 #!/usr/bin/env bash
 if [[ "${CURL_FORBIDDEN:-}" == "1" ]]; then
@@ -31,6 +31,18 @@ cp "${FIXTURE:?}" "$out"
 printf '%s' "${MOCK_HTTP_CODE:-200}"
 EOF
     chmod +x "$mock_bin/curl"
+    cat > "$mock_bin/gh" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${GH_FORBIDDEN:-}" == "1" ]]; then
+  echo "gh should not have been called" >&2
+  exit 1
+fi
+if [[ "${GH_EXIT:-0}" != "0" ]]; then
+  exit "$GH_EXIT"
+fi
+cat "${GH_FIXTURE:?}"
+EOF
+    chmod +x "$mock_bin/gh"
   }
 
   cleanup_test_dirs() {
@@ -158,6 +170,192 @@ EOF
 
     The status should be failure
     The stdout should include "has no commit"
+  End
+
+  Describe 'when the build info has no commit'
+    HEAD_SHA="fedcba9876543210fedcba9876543210fedcba98"
+
+    use_dispatched_commit() {
+      echo '{"buildInfo":{"properties":{}}}' > "$test_dir/build.json"
+      export FIXTURE="$test_dir/build.json"
+      export GH_TOKEN="token"
+      export DISPATCHED_SHA="$HEAD_SHA"
+      export VERSION="${1:-1.2.3.456}"
+    }
+
+    It 'uses the dispatched commit when a repox status names the version'
+      use_dispatched_commit
+      cat > "$test_dir/status.json" <<'EOF'
+{"statuses":[
+  {"context":"ci/build","state":"success","description":"Latest promoted build of '1.2.3.456'"},
+  {"context":"repox-master","state":"success","description":"Latest promoted build of '1.2.3.456' from branch 'refs/heads/master'"}
+]}
+EOF
+      export GH_FIXTURE="$test_dir/status.json"
+
+      When call resolve
+
+      The status should be success
+      The stdout should include "Release commit $HEAD_SHA on branch master"
+      The stdout should include "commit status repox-master reports as promoted 1.2.3.456"
+      The contents of file "$GITHUB_OUTPUT" should include "commit_sha=$HEAD_SHA"
+    End
+
+    It 'matches the version without the ProjectName prefix'
+      use_dispatched_commit "sq-1.2.3.456"
+      cat > "$test_dir/status.json" <<'EOF'
+{"statuses":[{"context":"repox-master","state":"success","description":"Latest promoted build of '1.2.3.456' from branch 'refs/heads/master'"}]}
+EOF
+      export GH_FIXTURE="$test_dir/status.json"
+
+      When call resolve
+
+      The status should be success
+      The stdout should include "Looking up Repox build sonarcloud-webapp-sq/456"
+      The contents of file "$GITHUB_OUTPUT" should include "commit_sha=$HEAD_SHA"
+    End
+
+    It 'matches a status that uses another build separator'
+      use_dispatched_commit "6.5.0.91377"
+      cat > "$test_dir/status.json" <<'EOF'
+{"statuses":[{"context":"repox-master","state":"success","description":"Latest promoted build of '6.5.0+91377' from branch 'refs/heads/master'"}]}
+EOF
+      export GH_FIXTURE="$test_dir/status.json"
+
+      When call resolve
+
+      The status should be success
+      The stdout should include "reports as promoted 6.5.0.91377"
+      The contents of file "$GITHUB_OUTPUT" should include "commit_sha=$HEAD_SHA"
+    End
+
+    It 'does not match another patch version with the same build number'
+      use_dispatched_commit "6.5.0.91377"
+      cat > "$test_dir/status.json" <<'EOF'
+{"statuses":[{"context":"repox-master","state":"success","description":"Latest promoted build of '6.5.1+91377' from branch 'refs/heads/master'"}]}
+EOF
+      export GH_FIXTURE="$test_dir/status.json"
+
+      When call resolve
+
+      The status should be failure
+      The stdout should include "has no commit"
+    End
+
+    It 'fails when the status names another build'
+      use_dispatched_commit
+      cat > "$test_dir/status.json" <<'EOF'
+{"statuses":[{"context":"repox-master","state":"success","description":"Latest promoted build of '1.2.3.457' from branch 'refs/heads/master'"}]}
+EOF
+      export GH_FIXTURE="$test_dir/status.json"
+
+      When call resolve
+
+      The status should be failure
+      The stdout should include "has no commit"
+      The stdout should include "Pass commitSha"
+      The contents of file "$GITHUB_OUTPUT" should not include "commit_sha="
+    End
+
+    It 'does not match a longer build number sharing the prefix'
+      use_dispatched_commit "1.2.3.45"
+      cat > "$test_dir/status.json" <<'EOF'
+{"statuses":[{"context":"repox-master","state":"success","description":"Latest promoted build of '1.2.3.456' from branch 'refs/heads/master'"}]}
+EOF
+      export GH_FIXTURE="$test_dir/status.json"
+
+      When call resolve
+
+      The status should be failure
+      The stdout should include "has no commit"
+    End
+
+    It 'fails when the status is not successful'
+      use_dispatched_commit
+      cat > "$test_dir/status.json" <<'EOF'
+{"statuses":[{"context":"repox-master","state":"failure","description":"Latest promoted build of '1.2.3.456'"}]}
+EOF
+      export GH_FIXTURE="$test_dir/status.json"
+
+      When call resolve
+
+      The status should be failure
+      The stdout should include "has no commit"
+    End
+
+    It 'fails when the status context is not a repox one'
+      use_dispatched_commit
+      cat > "$test_dir/status.json" <<'EOF'
+{"statuses":[{"context":"ci/build","state":"success","description":"Latest promoted build of '1.2.3.456'"}]}
+EOF
+      export GH_FIXTURE="$test_dir/status.json"
+
+      When call resolve
+
+      The status should be failure
+      The stdout should include "has no commit"
+    End
+
+    It 'fails when the commit status cannot be read'
+      use_dispatched_commit
+      export GH_EXIT=1
+
+      When call resolve
+
+      The status should be failure
+      The stdout should include "has no commit"
+    End
+
+    It 'fails without a dispatched commit'
+      use_dispatched_commit
+      unset DISPATCHED_SHA
+      export GH_FORBIDDEN=1
+
+      When call resolve
+
+      The status should be failure
+      The stdout should include "has no commit"
+    End
+
+    It 'ignores a dispatched commit that is not a full SHA'
+      use_dispatched_commit
+      export DISPATCHED_SHA="fedcba9"
+      export GH_FORBIDDEN=1
+
+      When call resolve
+
+      The status should be failure
+      The stdout should include "has no commit"
+    End
+
+    It 'fails when the branch to use is not a usable name'
+      use_dispatched_commit
+      cat > "$test_dir/status.json" <<'EOF'
+{"statuses":[{"context":"repox-master","state":"success","description":"Latest promoted build of '1.2.3.456' from branch 'refs/heads/master'"}]}
+EOF
+      export GH_FIXTURE="$test_dir/status.json"
+      export FALLBACK_BRANCH="bad@branch"
+
+      When call resolve
+
+      The status should be failure
+      The stdout should include "Looking up Repox build"
+      The stderr should include "not a usable releasability branch name"
+      The contents of file "$GITHUB_OUTPUT" should not include "commit_sha="
+    End
+
+    It 'does not read the commit status when the build info has a commit'
+      echo '{"buildInfo":{"vcsRevision":"0123456789abcdef0123456789abcdef01234567"}}' > "$test_dir/build.json"
+      export FIXTURE="$test_dir/build.json"
+      export GH_TOKEN="token" DISPATCHED_SHA="$HEAD_SHA" GH_FORBIDDEN=1
+      export VERSION="1.2.3.456"
+
+      When call resolve
+
+      The status should be success
+      The stdout should include "Release commit 0123456789abcdef0123456789abcdef01234567"
+      The contents of file "$GITHUB_OUTPUT" should include "commit_sha=0123456789abcdef0123456789abcdef01234567"
+    End
   End
 
   It 'fails when Repox does not have the build'
