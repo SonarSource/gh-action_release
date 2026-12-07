@@ -141,12 +141,26 @@ gh workflow run release.yml -f version=sc-4.3.0.2843
 ```
 
 The draft is tagged on the commit that produced `version`, read from that build's Repox build info
-(`vcsRevision`, then `buildInfo.env.GITHUB_SHA`). The build name is the repository name, plus the optional
-`ProjectName-` version prefix, which is the same name promotion uses. Pass `commitSha` to override the
-lookup (for example when the build info has no commit). `cargo publish` and the npm checkout use that
-same commit. Callers that only pass `version` pick this up with no workflow change. A draft that already
-exists is reused only when it already targets that commit; otherwise the run stops and the draft has to
-be deleted before a retry.
+(`vcsRevision`, then `vcs[0].revision`, then `buildInfo.env.GITHUB_SHA`). The build name is the repository
+name, plus the optional `ProjectName-` version prefix, which is the same name promotion uses. Pass `commitSha`
+to override the lookup (for example when the build info has no commit). `cargo publish` and the npm checkout
+use that same commit. A draft that already exists is reused only when it already targets that commit; otherwise
+the run stops and the draft has to be deleted before a retry.
+
+**Before upgrading to 7.10 or later**, check that the build you release carries a commit in its Repox build
+info. If none of the three fields above is set, the release fails with
+`Repox build <build name>/<build number> has no commit`, and that build can only be released with `commitSha`.
+
+```bash
+jf rt curl -XGET /api/build/<build name>/<build number>
+```
+
+A dry run (`dryRun: true`) does not read Repox, so it does not run this lookup: run the check above before
+dispatching the release.
+
+If none of the three fields is present, make the build-info publisher write at least one of `vcs[0].revision` (the
+first `vcs` entry) or `buildInfo.env.GITHUB_SHA`. This applies to builds published after the change; builds already
+published without a commit still need `commitSha`.
 
 3. Attaching assets to the draft release:
 
