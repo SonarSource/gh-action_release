@@ -260,6 +260,7 @@ def test_s3_upload_does_not_explode_other_zips(tmp_path):
     '/absolute/evil.sh',
     'resources\\evil.sh',
     'C:/evil.sh',
+    'resources/foo:bar.txt',
 ])
 def test_s3_upload_refuses_a_plugin_zip_with_an_unsafe_entry(tmp_path, unsafe_name):
     binaries, client = binaries_with_client()
@@ -280,6 +281,8 @@ def test_s3_delete_zip_removes_its_exploded_folder():
         {'Contents': [{'Key': f'{TEXT_FOLDER_KEY}/resources/linux-x64/native-tool'}]},
     ]
 
+    client.delete_objects.return_value = {'Deleted': []}
+
     binaries.s3_delete(TEXT_PLUGIN_ZIP, 'org.sonarsource.text', 'sonar-text-plugin', '2.56.0.14025')
 
     client.delete_object.assert_called_once_with(Bucket='test_bucket', Key=f'Distribution/sonar-text-plugin/{TEXT_PLUGIN_ZIP}')
@@ -290,6 +293,23 @@ def test_s3_delete_zip_removes_its_exploded_folder():
                                                        {'Key': f'{TEXT_FOLDER_KEY}/resources/models/base-model.bin'}]}),
         call(Bucket='test_bucket', Delete={'Objects': [{'Key': f'{TEXT_FOLDER_KEY}/resources/linux-x64/native-tool'}]}),
     ])
+
+
+def test_s3_delete_zip_fails_when_s3_reports_keys_it_could_not_delete():
+    binaries, client = binaries_with_client()
+    client.get_paginator.return_value.paginate.return_value = [
+        {'Contents': [{'Key': f'{TEXT_FOLDER_KEY}/plugin/{TEXT_PLUGIN}.jar'},
+                      {'Key': f'{TEXT_FOLDER_KEY}/resources/models/base-model.bin'}]},
+    ]
+    # DeleteObjects answers 200 and lists the keys it could not delete under Errors
+    client.delete_objects.return_value = {
+        'Deleted': [{'Key': f'{TEXT_FOLDER_KEY}/plugin/{TEXT_PLUGIN}.jar'}],
+        'Errors': [{'Key': f'{TEXT_FOLDER_KEY}/resources/models/base-model.bin', 'Code': 'AccessDenied',
+                    'Message': 'Access Denied'}],
+    }
+
+    with pytest.raises(RuntimeError, match=r"could not delete 1 objects under .*base-model\.bin.*AccessDenied"):
+        binaries.s3_delete(TEXT_PLUGIN_ZIP, 'org.sonarsource.text', 'sonar-text-plugin', '2.56.0.14025')
 
 
 def test_s3_delete_zip_without_exploded_folder_deletes_nothing_else():

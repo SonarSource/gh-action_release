@@ -146,6 +146,8 @@ class Binaries:
 
     @staticmethod
     def _check_safe_entry_name(name):
+        # Same rules as the resource paths SonarQube for IDE accepts: an entry it could not fetch
+        # (any ':' or '\', not only a drive letter) fails the release instead of being published.
         parts = name.split('/')
         if name.startswith('/') or '\\' in name or ':' in name or '..' in parts:
             raise ValueError(f"Unsafe entry '{name}' in plugin ZIP: refusing to publish it")
@@ -174,7 +176,12 @@ class Binaries:
         for page in paginator.paginate(Bucket=self.binaries_bucket_name, Prefix=prefix):
             objects = [{'Key': obj['Key']} for obj in page.get('Contents', [])]
             if objects:
-                self.s3_client.delete_objects(Bucket=self.binaries_bucket_name, Delete={'Objects': objects})
+                response = self.s3_client.delete_objects(Bucket=self.binaries_bucket_name, Delete={'Objects': objects})
+                # DeleteObjects succeeds even when some keys cannot be deleted: they are only listed under Errors
+                errors = response.get('Errors', [])
+                if errors:
+                    raise RuntimeError(f"could not delete {len(errors)} objects under {prefix}: "
+                                       f"{[(error.get('Key'), error.get('Code')) for error in errors]}")
                 print(f"deleted {len(objects)} objects under {prefix}")
 
     @staticmethod
