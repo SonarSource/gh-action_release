@@ -5,7 +5,8 @@
 # Otherwise the commit is read from the Repox build info of VERSION: vcsRevision,
 # then vcs[0].revision, then buildInfo.env.GITHUB_SHA. The build name is the
 # repository name, plus the optional ProjectName- version prefix — the same name
-# the promotion uses. There is no fallback to the dispatched branch head.
+# the promotion uses. When the build info has no commit, DISPATCHED_SHA is used only if a successful
+# repox-* commit status on it reports VERSION as the promoted build; the branch head is never assumed.
 #
 # Environment:
 #   REPOSITORY                 owner/name (required)
@@ -14,7 +15,8 @@
 #   COMMIT_SHA                 optional override
 #   ARTIFACTORY_ACCESS_TOKEN   required for the Repox lookup
 #   ARTIFACTORY_URL            default https://repox.jfrog.io/repox
-#   GH_TOKEN                   optional; expands a short COMMIT_SHA
+#   GH_TOKEN                   optional; expands a short COMMIT_SHA and reads the commit status of DISPATCHED_SHA
+#   DISPATCHED_SHA             optional; commit the workflow was dispatched on (fallback when build info has no commit)
 #   GITHUB_OUTPUT              commit_sha and branch are appended here
 #   GITHUB_STEP_SUMMARY        optional human-readable note
 set -euo pipefail
@@ -64,6 +66,19 @@ choose_branch() {
   printf '%s' "$FALLBACK_BRANCH"
 }
 
+promoted_context() {
+  local sha=$1 core=$2 build=$3
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 1
+  gh api "repos/${REPOSITORY}/commits/${sha}/status?per_page=100" 2>/dev/null \
+    | jq -er --arg core "$core" --arg build "$build" --arg q "'" '
+        ($core | gsub("\\."; "\\.")) as $c
+        | [.statuses[]?
+          | select(.state == "success" and (.context | startswith("repox-")))
+          | select((.description // "")
+              | test("Latest promoted build of " + $q + "([a-zA-Z]+-)?" + $c + "[-.+]" + $build + $q))
+          | .context][0] // empty'
+}
+
 write_outputs() {
   local commit_sha=$1
   local branch=$2
@@ -98,6 +113,8 @@ if [[ ! "$VERSION" =~ ^([a-zA-Z]+-)?[0-9]+\.[0-9]+\.[0-9]+(-M[0-9]+)?[-.+]([0-9]
 fi
 prefix=${BASH_REMATCH[1]}
 build=${BASH_REMATCH[3]}
+core=${VERSION#"$prefix"}
+core=${core%[-.+]"$build"}
 project=${REPOSITORY#*/}
 if [[ -n "$prefix" ]]; then
   project="${project}-${prefix%-}"
@@ -153,7 +170,14 @@ fi
 ' "$response")
 
 if [[ -z "${commit_sha:-}" ]]; then
-  echo "::error::Repox build ${project}/${build} has no commit (checked vcsRevision, vcs revision, and buildInfo.env.GITHUB_SHA). Pass commitSha to release this version."
+  if [[ -n "${DISPATCHED_SHA:-}" && -n "${GH_TOKEN:-}" ]] \
+    && context=$(promoted_context "$DISPATCHED_SHA" "$core" "$build"); then
+    branch=$(choose_branch "${build_branch:-}")
+    echo "::notice::Repox build ${project}/${build} has no commit; using the dispatched commit ${DISPATCHED_SHA}, which commit status ${context} reports as promoted ${VERSION}"
+    write_outputs "$DISPATCHED_SHA" "$branch"
+    exit 0
+  fi
+  echo "::error::Repox build ${project}/${build} has no commit (checked vcsRevision, vcs[0].revision and buildInfo.env.GITHUB_SHA), and no successful repox-* commit status on the dispatched commit ${DISPATCHED_SHA:-<none>} names ${VERSION}. Pass commitSha to release this version, and have the build-info publisher record the commit so later builds do not need it."
   exit 1
 fi
 commit_sha=$(expand_sha "$commit_sha")

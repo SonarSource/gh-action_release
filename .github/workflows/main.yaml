@@ -260,6 +260,7 @@ jobs:
           COMMIT_SHA: ${{ inputs.commitSha }}
           REPOSITORY: ${{ github.repository }}
           FALLBACK_BRANCH: ${{ github.ref_name }}
+          DISPATCHED_SHA: ${{ github.sha }}
           ARTIFACTORY_ACCESS_TOKEN: ${{ steps.parse_vault.outputs.artifactory_access_token }}
           GH_TOKEN: ${{ github.token }}
         run: gh-action_release/scripts/resolve-release-commit.sh

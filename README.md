@@ -147,7 +147,7 @@ to override the lookup (for example when the build info has no commit). `cargo p
 use that same commit. A draft that already exists is reused only when it already targets that commit; otherwise
 the run stops and the draft has to be deleted before a retry.
 
-**Before upgrading to 7.10 or later**, check that the build you release carries a commit in its Repox build
+**7.10.0 to 7.10.4:** before upgrading, check that the build you release carries a commit in its Repox build
 info. If none of the three fields above is set, the release fails with
 `Repox build <build name>/<build number> has no commit`, and that build can only be released with `commitSha`.
 
@@ -155,12 +155,18 @@ info. If none of the three fields above is set, the release fails with
 jf rt curl -XGET /api/build/<build name>/<build number>
 ```
 
+**7.10.5 and later:** when none of the three fields is set, the release uses the commit it was dispatched on only
+when a successful `repox-*` commit status on that commit reports `version` as the promoted build
+(`Latest promoted build of '<version>'`). Otherwise it fails as above. The status is read with the job's
+`GITHUB_TOKEN`, which has no `statuses` permission: the lookup works for public repositories and fails closed for
+the others.
+
 A dry run (`dryRun: true`) does not read Repox, so it does not run this lookup: run the check above before
 dispatching the release.
 
 If none of the three fields is present, make the build-info publisher write at least one of `vcs[0].revision` (the
 first `vcs` entry) or `buildInfo.env.GITHUB_SHA`. This applies to builds published after the change; builds already
-published without a commit still need `commitSha`.
+published without a commit still need `commitSha`, unless the commit status fallback above applies.
 
 3. Attaching assets to the draft release:
 
