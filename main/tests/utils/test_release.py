@@ -327,3 +327,36 @@ def test_revoke_release_without_unpromote_leaves_the_promotion_untouched():
 
     artifactory.promote.assert_not_called()
     publish_all.assert_called_once()
+
+
+def test_publish_artifact_explodes_a_plugin_zip(tmp_path):
+    import zipfile
+    zip_path = tmp_path / 'sonar-text-plugin-2.56.0.14025.zip'
+    with zipfile.ZipFile(zip_path, 'w') as zip_file:
+        zip_file.writestr('plugin/sonar-text-plugin-2.56.0.14025.jar', 'jar-bytes')
+        zip_file.writestr('resources/some/nested/file.txt', 'hello')
+    buildinfo = BuildInfo({
+        "buildInfo": {
+            "modules": [{
+                "properties": {"artifactsToPublish": "org.sonarsource.text:sonar-text-plugin:zip"},
+                "id": "org.sonarsource.text:sonar-text-plugin:2.56.0.14025",
+            }]
+        }
+    })
+    binaries_session = MagicMock()
+    client = MagicMock()
+    binaries_session.client.return_value = client
+    with patch('boto3.Session', return_value=binaries_session):
+        artifactory = MagicMock(**{'download.return_value': str(zip_path), 'find_sbom_filename.return_value': None})
+        binaries = Binaries("test_bucket")
+        publish_artifact(artifactory, binaries, buildinfo.get_artifacts_to_publish(), buildinfo.get_version(), "repo")
+
+    artifactory.download.assert_called_once_with(
+        'repo', 'org.sonarsource.text', 'sonar-text-plugin', '', 'zip', '2.56.0.14025', ['md5', 'sha1', 'sha256', 'asc'])
+    client.upload_file.assert_any_call(
+        str(zip_path), 'test_bucket', 'Distribution/sonar-text-plugin/sonar-text-plugin-2.56.0.14025.zip')
+    folder = 'Distribution/sonar-text-plugin/sonar-text-plugin-2.56.0.14025'
+    assert [c.args[1:] for c in client.upload_fileobj.call_args_list] == [
+        ('test_bucket', f'{folder}/plugin/sonar-text-plugin-2.56.0.14025.jar'),
+        ('test_bucket', f'{folder}/resources/some/nested/file.txt'),
+    ]

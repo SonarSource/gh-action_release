@@ -16,6 +16,9 @@ DISTRIBUTION_ID_PROD = 'E2WHX4O0Y6Z6C6'
 SONARLINT_AID = "org.sonarlint.eclipse.site"
 REDDEER_AID = "org.eclipse.reddeer.site"
 UPLOAD_CHECKSUMS = ["md5", "sha1", "sha256", "asc"]
+ZIP_EXTENSION = ".zip"
+# Folder holding the plugin JAR inside a plugin ZIP (SC-49784), next to resources/.
+PLUGIN_DIRECTORY = "plugin"
 
 # Hierarchical S3 layout (product/version/platform/file) for qualified artifacts is limited to
 # sonarqube-cli only (PREQ-4535). All other artifact IDs keep the legacy flat path.
@@ -120,6 +123,59 @@ class Binaries:
             # internally anyway and the update process inside SonarSource/sonarlint-eclipse is done
             # manually to not break something by relying on the "latest" released artifact!
             self.upload_eclipse_update_site_unzip(version_bucket_key, artifact_file)
+        elif Binaries.is_plugin_zip(artifact_file, filename):
+            self.upload_plugin_zip_unzip(root_bucket_key, artifact_file, filename)
+
+    @staticmethod
+    def exploded_plugin_folder(filename):
+        """Folder of an exploded plugin ZIP, named after the ZIP: sonar-text-plugin-2.56.zip -> sonar-text-plugin-2.56."""
+        return filename[:-len(ZIP_EXTENSION)]
+
+    @staticmethod
+    def is_plugin_zip(zip_file, filename):
+        """A plugin ZIP (SC-49784) holds its JAR as plugin/<zip name without .zip>.jar.
+
+        No other ZIP published to binaries (SonarQube distributions, scanners, Eclipse update
+        sites) has that entry, so it identifies plugin ZIPs without any configuration.
+        """
+        if not filename.endswith(ZIP_EXTENSION) or not zipfile.is_zipfile(zip_file):
+            return False
+        expected_jar = f"{PLUGIN_DIRECTORY}/{Binaries.exploded_plugin_folder(filename)}.jar"
+        with zipfile.ZipFile(zip_file) as zip_ref:
+            return expected_jar in zip_ref.namelist()
+
+    @staticmethod
+    def _check_safe_entry_name(name):
+        parts = name.split('/')
+        if name.startswith('/') or '\\' in name or ':' in name or '..' in parts:
+            raise ValueError(f"Unsafe entry '{name}' in plugin ZIP: refusing to publish it")
+
+    def upload_plugin_zip_unzip(self, root_bucket_key, zip_file, filename):
+        """Explode a plugin ZIP next to it, keeping its layout (BUILD-13154):
+        <root>/<aid>-<version>/plugin/<aid>-<version>.jar and <root>/<aid>-<version>/resources/...
+
+        Every entry name is checked before anything is uploaded, so an unsafe ZIP publishes no file.
+        """
+        folder_bucket_key = f"{root_bucket_key}/{Binaries.exploded_plugin_folder(filename)}"
+        with zipfile.ZipFile(zip_file) as zip_ref:
+            entries = [info for info in zip_ref.infolist() if not info.is_dir()]
+            for info in entries:
+                Binaries._check_safe_entry_name(info.filename)
+            for info in entries:
+                bucket_key = f"{folder_bucket_key}/{info.filename}"
+                with zip_ref.open(info) as entry:
+                    self.s3_client.upload_fileobj(entry, self.binaries_bucket_name, bucket_key)
+                print(f"uploaded {info.filename} to s3://{self.binaries_bucket_name}/{bucket_key}")
+        print(f"uploaded {len(entries)} entries of {filename} to s3://{self.binaries_bucket_name}/{folder_bucket_key}/")
+
+    def s3_delete_prefix(self, prefix):
+        """Delete every object under prefix (which must end with '/'), page by page."""
+        paginator = self.s3_client.get_paginator('list_objects_v2')
+        for page in paginator.paginate(Bucket=self.binaries_bucket_name, Prefix=prefix):
+            objects = [{'Key': obj['Key']} for obj in page.get('Contents', [])]
+            if objects:
+                self.s3_client.delete_objects(Bucket=self.binaries_bucket_name, Delete={'Objects': objects})
+                print(f"deleted {len(objects)} objects under {prefix}")
 
     @staticmethod
     def sbom_filename_for(binary_filename):
@@ -214,6 +270,11 @@ class Binaries:
         for bucket_key in dict.fromkeys(bucket_keys):
             self.s3_client.delete_object(Bucket=self.binaries_bucket_name, Key=bucket_key)
             print(f'deleted {bucket_key}')
+
+        if filename.endswith(ZIP_EXTENSION) and aid not in (SONARLINT_AID, REDDEER_AID):
+            # The ZIP is no longer at hand to tell whether it was a plugin ZIP that got exploded,
+            # so always clear its folder: for any other ZIP the prefix is empty and nothing happens.
+            self.s3_delete_prefix(f"{root_bucket_key}/{Binaries.exploded_plugin_folder(filename)}/")
 
         if aid == SONARLINT_AID:
             version_bucket_key = f"{root_bucket_key}/{version}/"
