@@ -17,7 +17,7 @@ SONARLINT_AID = "org.sonarlint.eclipse.site"
 REDDEER_AID = "org.eclipse.reddeer.site"
 UPLOAD_CHECKSUMS = ["md5", "sha1", "sha256", "asc"]
 ZIP_EXTENSION = ".zip"
-# Folder holding the plugin JAR inside a plugin ZIP (SC-49784), next to resources/.
+# Folder holding the JAR inside a plugin ZIP, next to resources/.
 PLUGIN_DIRECTORY = "plugin"
 
 # Hierarchical S3 layout (product/version/platform/file) for qualified artifacts is limited to
@@ -133,11 +133,7 @@ class Binaries:
 
     @staticmethod
     def is_plugin_zip(zip_file, filename):
-        """A plugin ZIP (SC-49784) holds its JAR as plugin/<zip name without .zip>.jar.
-
-        No other ZIP published to binaries (SonarQube distributions, scanners, Eclipse update
-        sites) has that entry, so it identifies plugin ZIPs without any configuration.
-        """
+        """A plugin ZIP holds its JAR as plugin/<zip name without .zip>.jar."""
         if not filename.endswith(ZIP_EXTENSION) or not zipfile.is_zipfile(zip_file):
             return False
         expected_jar = f"{PLUGIN_DIRECTORY}/{Binaries.exploded_plugin_folder(filename)}.jar"
@@ -146,18 +142,12 @@ class Binaries:
 
     @staticmethod
     def _check_safe_entry_name(name):
-        # Same rules as the resource paths SonarQube for IDE accepts: an entry it could not fetch
-        # (any ':' or '\', not only a drive letter) fails the release instead of being published.
-        parts = name.split('/')
-        if name.startswith('/') or '\\' in name or ':' in name or '..' in parts:
+        # Same rules as the resource paths SonarQube for IDE accepts.
+        if '\\' in name or ':' in name or any(part.strip() in ('', '.', '..') for part in name.split('/')):
             raise ValueError(f"Unsafe entry '{name}' in plugin ZIP: refusing to publish it")
 
     def upload_plugin_zip_unzip(self, root_bucket_key, zip_file, filename):
-        """Explode a plugin ZIP next to it, keeping its layout (BUILD-13154):
-        <root>/<aid>-<version>/plugin/<aid>-<version>.jar and <root>/<aid>-<version>/resources/...
-
-        Every entry name is checked before anything is uploaded, so an unsafe ZIP publishes no file.
-        """
+        """Upload every entry under <root>/<zip name without .zip>/, checking all names before the first upload."""
         folder_bucket_key = f"{root_bucket_key}/{Binaries.exploded_plugin_folder(filename)}"
         with zipfile.ZipFile(zip_file) as zip_ref:
             entries = [info for info in zip_ref.infolist() if not info.is_dir()]
@@ -279,8 +269,7 @@ class Binaries:
             print(f'deleted {bucket_key}')
 
         if filename.endswith(ZIP_EXTENSION) and aid not in (SONARLINT_AID, REDDEER_AID):
-            # The ZIP is no longer at hand to tell whether it was a plugin ZIP that got exploded,
-            # so always clear its folder: for any other ZIP the prefix is empty and nothing happens.
+            # Always clear the folder: the ZIP is not at hand to tell whether it was exploded.
             self.s3_delete_prefix(f"{root_bucket_key}/{Binaries.exploded_plugin_folder(filename)}/")
 
         if aid == SONARLINT_AID:

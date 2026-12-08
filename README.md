@@ -67,9 +67,9 @@ Notes:
       resources/<any layout chosen by the plugin>
   ```
 
-  The release fails without publishing any entry if an entry name starts with `/`, has a `..`
-  segment, or contains a `\` or a `:` anywhere (e.g. `resources/foo:bar.txt`): SonarQube for IDE
-  could not fetch such a resource. Revoking the release deletes the exploded folder with the ZIP.
+  The release fails without publishing any entry if an entry name starts with `/`, has an empty,
+  `.` or `..` segment, or contains a `\` or a `:` anywhere (e.g. `resources/foo:bar.txt`):
+  SonarQube for IDE could not fetch such a resource. Revoking the release deletes the exploded folder with the ZIP.
 
 - `publishToCratesIo`: See [Publishing to crates.io](#publishing-to-cratesio). This **re-packages from source** instead of promoting a built artifact.
 

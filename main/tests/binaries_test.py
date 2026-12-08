@@ -261,6 +261,10 @@ def test_s3_upload_does_not_explode_other_zips(tmp_path):
     'resources\\evil.sh',
     'C:/evil.sh',
     'resources/foo:bar.txt',
+    './evil.sh',
+    'resources//evil.sh',
+    'resources/./evil.sh',
+    'resources/ /evil.sh',
 ])
 def test_s3_upload_refuses_a_plugin_zip_with_an_unsafe_entry(tmp_path, unsafe_name):
     binaries, client = binaries_with_client()
