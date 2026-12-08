@@ -55,6 +55,22 @@ Notes:
   SBOM is also uploaded next to the artifacts. Products that do not publish an SBOM to Repox are
   silently skipped.
 
+  A plugin ZIP (a `zip` artifact that contains `plugin/<zip name without .zip>.jar`) is also exploded
+  next to it, keeping its layout, so that SonarQube for IDE can download the JAR and each resource on
+  their own. No configuration is needed besides listing the ZIP in `artifactsToPublish`:
+
+  ```text
+  Distribution/sonar-text-plugin/
+    sonar-text-plugin-2.56.0.14025.zip                 (+ .md5, .sha1, .sha256, .asc)
+    sonar-text-plugin-2.56.0.14025/
+      plugin/sonar-text-plugin-2.56.0.14025.jar
+      resources/<any layout chosen by the plugin>
+  ```
+
+  The release fails without publishing any entry if an entry name starts with `/`, has an empty,
+  `.` or `..` segment, or contains a `\` or a `:` anywhere (e.g. `resources/foo:bar.txt`):
+  SonarQube for IDE could not fetch such a resource. Revoking the release deletes the exploded folder with the ZIP.
+
 - `publishToCratesIo`: See [Publishing to crates.io](#publishing-to-cratesio). This **re-packages from source** instead of promoting a built artifact.
 
 ## Migrating from v6 to v7 (draft-first, `workflow_dispatch`)
