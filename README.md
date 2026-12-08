@@ -147,7 +147,7 @@ to override the lookup (for example when the build info has no commit). `cargo p
 use that same commit. A draft that already exists is reused only when it already targets that commit; otherwise
 the run stops and the draft has to be deleted before a retry.
 
-**7.10.0 to 7.10.4:** before upgrading, check that the build you release carries a commit in its Repox build
+**7.10.0 to 7.11.0:** before upgrading, check that the build you release carries a commit in its Repox build
 info. If none of the three fields above is set, the release fails with
 `Repox build <build name>/<build number> has no commit`, and that build can only be released with `commitSha`.
 
@@ -155,7 +155,7 @@ info. If none of the three fields above is set, the release fails with
 jf rt curl -XGET /api/build/<build name>/<build number>
 ```
 
-**7.10.5 and later:** when none of the three fields is set, the release uses the commit it was dispatched on only
+**As of 7.12.0:** when none of the three fields is set, the release uses the commit it was dispatched on only
 when a successful `repox-*` commit status on that commit reports `version` as the promoted build
 (`Latest promoted build of '<version>'`). Otherwise it fails as above. The status is read with the job's
 `GITHUB_TOKEN`, which has no `statuses` permission: the lookup works for public repositories and fails closed for
