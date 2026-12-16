@@ -34,51 +34,56 @@ class GitHub:
     def get_release_request(self) -> ReleaseRequest:
         if DryRunHelper.is_dry_run_enabled():
             return self.__fake_release_request()
+
+        repo = self._get_repository()["full_name"]
+        organisation, project = repo.split("/")
+
+        # Use the release tag or the workflow's version input, which may be resolved after the original dispatch.
+        release = self._get_release()
+        if release is not None:
+            version = release['tag_name']
+        elif os.environ.get('INPUT_VERSION'):
+            version = os.environ['INPUT_VERSION']
         else:
-            repo = self._get_repository()["full_name"]
-            organisation, project = repo.split("/")
+            version = self.event.get('inputs', {}).get('version', '')
 
-            # Attempt to get the version number. Depending on the event type, it can be the release tag or a user provided input.
-            release = self._get_release()
-            version = self.event['inputs']['version'] if release is None else release['tag_name']
-
-            # This is an explicit requirement for project SLVSCODE
-            # see https://sonarsource.atlassian.net/browse/BUILD-4915
-            version_pattern = re.compile(
-                r'^(?P<prefix>[a-zA-Z]+-)?'   # Optional ProjectName- prefix (required by sonar-scanner-azdo; see https://sonarsource.atlassian.net/browse/BUILD-5293)
-                r'\d+\.\d+\.\d+'              # Major.Minor.Patch version
-                r'(?:-M\d+)?'                 # Optional -Mx suffix
-                r'[-.+]'                       # Separator (+ is required by sonarlint-vscode; see https://sonarsource.atlassian.net/browse/BUILD-4915)
-                r'(?P<build>\d+)$'            # Build number in a captured group
+        # This is an explicit requirement for project SLVSCODE
+        # see https://sonarsource.atlassian.net/browse/BUILD-4915
+        version_pattern = re.compile(
+            r'^(?P<prefix>[a-zA-Z]+-)?'   # Optional ProjectName- prefix (required by sonar-scanner-azdo; see https://sonarsource.atlassian.net/browse/BUILD-5293)
+            r'\d+\.\d+\.\d+'              # Major.Minor.Patch version
+            r'(?:-M\d+)?'                 # Optional -Mx suffix
+            r'[-.+]'                       # Separator (+ is required by sonarlint-vscode; see https://sonarsource.atlassian.net/browse/BUILD-4915)
+            r'(?P<build>\d+)$'            # Build number in a captured group
+        )
+        version_match = version_pattern.match(version)
+        if version_match is None:
+            raise GitHubException(
+                'The tag must follow this pattern: [ProjectName-]Major.Minor.Patch[-Mx][-.+]BuildNumber\n'
+                'Where:\n'
+                '- "ProjectName-" is an optional prefix (any sequence of letters followed by a dash).\n'
+                '- "Major.Minor.Patch" is the version number (three numbers separated by dots).\n'
+                '- "-Mx" is an optional suffix (a dash followed by "M" and a number).\n'
+                '- "[-.+]" is a separator, either a dot, a dash or a plus sign.\n'
+                '- "BuildNumber" is the build number (a number at the end of the string).'
             )
-            version_match = version_pattern.match(version)
-            if version_match is None:
-                raise GitHubException(
-                    'The tag must follow this pattern: [ProjectName-]Major.Minor.Patch[-Mx][-.+]BuildNumber\n'
-                    'Where:\n'
-                    '- "ProjectName-" is an optional prefix (any sequence of letters followed by a dash).\n'
-                    '- "Major.Minor.Patch" is the version number (three numbers separated by dots).\n'
-                    '- "-Mx" is an optional suffix (a dash followed by "M" and a number).\n'
-                    '- "[-.+]" is a separator, either a dot, a dash or a plus sign.\n'
-                    '- "BuildNumber" is the build number (a number at the end of the string).'
-                )
-            DEFAULT_BRANCH = self.event.get('repository', {}).get('default_branch', 'master')
-            if release is None:
+        DEFAULT_BRANCH = self.event.get('repository', {}).get('default_branch', 'master')
+        if release is None:
+            branch_name = DEFAULT_BRANCH
+        else:
+            branch_name = release['target_commitish']
+            if re.compile("^([a-f0-9]{40})$").match(branch_name):
                 branch_name = DEFAULT_BRANCH
-            else:
-                branch_name = release['target_commitish']
-                if re.compile("^([a-f0-9]{40})$").match(branch_name):
-                    branch_name = DEFAULT_BRANCH
 
-            prefix = version_match.group("prefix")
-            if prefix:
-                # Required for sonar-scanner-azdo to support two artifacts in repox
-                # https://sonarsource.atlassian.net/browse/BUILD-5506
-                project = f'{project}-{prefix[:-1]}'
+        prefix = version_match.group("prefix")
+        if prefix:
+            # Required for sonar-scanner-azdo to support two artifacts in repox
+            # https://sonarsource.atlassian.net/browse/BUILD-5506
+            project = f'{project}-{prefix[:-1]}'
 
-            return ReleaseRequest(organisation, project,
-                                  version, version_match.group("build"),
-                                  branch_name, os.environ.get('GITHUB_SHA'))
+        return ReleaseRequest(organisation, project,
+                              version, version_match.group("build"),
+                              branch_name, os.environ.get('GITHUB_SHA'))
 
     def __fake_release_request(self) -> ReleaseRequest:
         """Provide a dummy release request object"""
