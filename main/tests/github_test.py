@@ -275,6 +275,41 @@ def test_no_release_no_dry_run(json_load_mock):
         github.revoke_release()
 
 
+@pytest.mark.parametrize("inputs", [{}, {"version": ""}, {"version": "1.0.0.41"}])
+@patch.dict(
+    os.environ,
+    {
+        "GITHUB_EVENT_NAME": "workflow_dispatch",
+        "GITHUB_SHA": "sha",
+        "INPUT_VERSION": "1.0.0.42",
+    },
+    clear=True,
+)
+def test_get_release_request_uses_resolved_workflow_version(inputs):
+    event = {
+        "inputs": inputs,
+        "repository": {"full_name": "org/project", "default_branch": "master"},
+    }
+    with patch("release.utils.github.open", mock_open()):
+        with patch("release.utils.github.json.load", return_value=event):
+            with patch("release.utils.github.requests.get", return_value=MagicMock(ok=False)):
+                release_request = GitHub().get_release_request()
+                assert release_request.version == "1.0.0.42"
+                assert release_request.buildnumber == "42"
+                assert release_request.branch == "master"
+                assert release_request.sha == "sha"
+
+
+@pytest.mark.parametrize("event_inputs", [{}, {"inputs": {}}, {"inputs": {"version": ""}}])
+@patch.dict(os.environ, {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_SHA": "sha"}, clear=True)
+def test_get_release_request_without_any_version_raises_github_exception(event_inputs):
+    event = {**event_inputs, "repository": {"full_name": "org/project", "default_branch": "master"}}
+    with patch("release.utils.github.open", mock_open()):
+        with patch("release.utils.github.json.load", return_value=event):
+            with pytest.raises(GitHubException, match="The tag must follow this pattern"):
+                GitHub().get_release_request()
+
+
 # ── _get_release() v7 path: release event (legacy v6 path) ──────────────────
 
 @patch.dict(os.environ, {"GITHUB_EVENT_NAME": "release", "GITHUB_TOKEN": "tok"}, clear=True)
