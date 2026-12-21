@@ -41,7 +41,7 @@ jobs:
       publishToCratesIo: false # for OSS projects only, publish Rust crates to https://crates.io/
       skipPythonReleasabilityChecks: false # skip releasability checks for Python projects
       skipJavascriptReleasabilityChecks: false # skip releasability checks for Javascript projects
-      slackChannel: build # define the Slack channel to use for notifications
+      slackChannel: build # define the Slack channel (ID recommended, for example C0123456789, or name) to use for notifications
       artifactoryRoleSuffix: promoter # define the Artifactory promoter role suffix
       dryRun: false # perform a dry run execution
       createDraftRelease: true # create the draft release if it does not already exist

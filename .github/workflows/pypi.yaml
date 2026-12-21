@@ -33,7 +33,7 @@ name: PyPI
         required: false
       slackChannel:
         type: string
-        description: Slack channel to post notifications
+        description: Slack channel ID (recommended, for example `C0123456789`) or channel name. A channel ID does not change when the channel is renamed.
         default: build
         required: false
       githubEnvironment:
